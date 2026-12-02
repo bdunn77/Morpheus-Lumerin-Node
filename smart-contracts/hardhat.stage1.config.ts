@@ -1,6 +1,6 @@
 // Stage 1 runbook config: reuses hardhat.config.ts, adds a public-RPC Base Sepolia network and an optional fork.
 //   FORK=1  -> in-process fork of RPC_URL (rehearsal, no real txs); optional FORK_BLOCK pins the block
-//   --network base_sepolia -> real network; key from PRIVATE_KEY in YOUR shell/.env (never share it)
+//   --network base_sepolia -> real network; key from PRIVATE_KEY exported in YOUR terminal only (never in a file, never shared)
 import base from './hardhat.config';
 
 const rpc = process.env.RPC_URL ?? 'https://sepolia.base.org';

@@ -2,7 +2,7 @@ import { JsonRpcProvider } from 'ethers';
 import * as fs from 'fs';
 
 import {
-  SEPOLIA_CHAIN_ID,
+  BASE_SEPOLIA_CHAIN_ID,
   assertChain,
   buildCut,
   diamondAddress,
@@ -61,7 +61,7 @@ async function main() {
   const block = await provider.getBlockNumber();
 
   // human summary (lines the runbook tells the operator to check)
-  console.log(`chainId=${SEPOLIA_CHAIN_ID} block=${block} diamond=${diamond}`);
+  console.log(`chainId=${BASE_SEPOLIA_CHAIN_ID} block=${block} diamond=${diamond}`);
   console.log(
     `owner=${pf.owner} (${pf.ownerIsEOA ? 'EOA' : 'CONTRACT/Safe'})  legacyFacet=${pf.legacyFacet} (${pf.legacySelectorCount} selectors)`,
   );

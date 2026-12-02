@@ -123,6 +123,7 @@ async function main(): Promise<void> {
   output.delegateStakingFunding = dsf.address;
   delete output.partial; // all addresses present, drop partial flag
   writeOutput();
+  console.log(`wrote ${outputPath}`);
 
   // -----------------------------------------------------------------
   // Verify all deployed facets against local artifacts

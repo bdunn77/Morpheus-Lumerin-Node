@@ -4,7 +4,7 @@ import { readFileSync } from 'fs';
 import hre from 'hardhat';
 import { dirname, resolve } from 'path';
 
-export const SEPOLIA_CHAIN_ID = 84532n;
+export const BASE_SEPOLIA_CHAIN_ID = 84532n;
 export const FACET_KEYS = ['sessionRouter', 'providerPayouts', 'delegateStaking', 'delegateStakingFunding'] as const;
 
 export type Facets = {
@@ -84,8 +84,8 @@ export function ownerFromConfig(): string {
 // ---------- chain assertion ----------
 export async function assertChain(provider: Provider): Promise<void> {
   const network = await provider.getNetwork();
-  if (network.chainId !== SEPOLIA_CHAIN_ID) {
-    throw new Error(`Wrong network chainId ${network.chainId}, expected ${SEPOLIA_CHAIN_ID}`);
+  if (network.chainId !== BASE_SEPOLIA_CHAIN_ID) {
+    throw new Error(`Wrong network chainId ${network.chainId}, expected ${BASE_SEPOLIA_CHAIN_ID}`);
   }
 }
 // ------------------------------------
