@@ -5,13 +5,15 @@
 import { Interface } from 'ethers';
 import hre from 'hardhat';
 
-import { buildCut, preflight, runPostcheck, selectorSets } from './cut-lib';
+import { assertChain, buildCut, diamondAddress, preflight, runPostcheck, selectorSets } from './cut-lib';
 
-const DIAMOND = '0xA328196f2438DADA5ab729E39388D86896c27c85';
+const DIAMOND = diamondAddress();
 async function main() {
   const { ethers } = hre;
-  if (hre.network.name === 'base_sepolia')
+  // Only the in-process fork or the local anvil fork; never the real network.
+  if (hre.network.name !== 'hardhat' && hre.network.name !== 'localfork')
     throw new Error('rehearsal must run on a fork (--network localfork), not the real network');
+  await assertChain(ethers.provider);
   const [dep] = await ethers.getSigners();
   const net = await ethers.provider.getNetwork();
   console.log('forked chainId', net.chainId, 'block', await ethers.provider.getBlockNumber());

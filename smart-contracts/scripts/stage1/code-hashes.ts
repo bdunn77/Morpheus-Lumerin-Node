@@ -3,7 +3,6 @@
 import { keccak256 } from 'ethers';
 import hre from 'hardhat';
 
-import { keccak256 } from 'ethers';
 async function main() {
   for (const n of [
     'SessionRouter',
@@ -23,4 +22,7 @@ async function main() {
     console.log(n.padEnd(36), keccak256('0x' + core), core.length / 2, 'bytes');
   }
 }
-main();
+main().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

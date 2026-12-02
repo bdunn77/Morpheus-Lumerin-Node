@@ -55,9 +55,11 @@ LinearDistributionIntervalDecrease   0x74ca2328a03e1bd827238f6c8c5b73e6489921eae
 
 ```bash
 export PRIVATE_KEY=<deployer private key, your terminal only>
-npx hardhat --config hardhat.stage1.config.ts run scripts/stage1/deploy-facets.ts --network base_sepolia
+CONFIRM_DEPLOY=1 npx hardhat --config hardhat.stage1.config.ts run scripts/stage1/deploy-facets.ts --network base_sepolia
 unset PRIVATE_KEY
 ```
+
+`CONFIRM_DEPLOY=1` is required (without it the script only prints what it would do), the wallet needs at least 0.01 ETH, and the script stops if `stage1-facets.json` already exists unless you also set `OVERWRITE=1`. The script refuses any network that is not Base Sepolia (chain 84532).
 
 Tip: put a space before the `export` line if your shell ignores history lines that start with a space, or clear your shell history afterwards.
 
@@ -67,6 +69,7 @@ Check: it prints five addresses (`LinearDistributionIntervalDecrease`, `SessionR
 
 ```json
 {
+  "chainId": 84532,
   "LinearDistributionIntervalDecrease": "0x...",
   "sessionRouter": "0x...",
   "providerPayouts": "0x...",
@@ -163,4 +166,4 @@ One `diamondCut((address,uint8,bytes4[])[],address,bytes)` on the diamond, 66 se
 
 ## Appendix E. Mainnet
 
-Not covered. The mainnet diamond `0x6aBE1d282f72B474E54527D93b979A4f64d3030a` is owned by a Safe (5-of-9) per `docs/contracts/README.md`; its cut needs a Safe transaction with `stage1-cut.json` `tx.data`, a different `RPC_URL` and `ALLOW_OTHER_CHAIN=1`, and the preflight run against mainnet first.
+Not covered. The scripts refuse any chain other than Base Sepolia (84532), so mainnet needs a separate, reviewed change. The mainnet diamond `0x6aBE1d282f72B474E54527D93b979A4f64d3030a` is owned by a Safe (5-of-9) per `docs/contracts/README.md`; its cut needs a Safe transaction with `stage1-cut.json` `tx.data`, and the preflight run against mainnet first.

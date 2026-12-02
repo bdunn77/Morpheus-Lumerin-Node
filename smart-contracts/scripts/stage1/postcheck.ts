@@ -1,18 +1,34 @@
-// Read-only post-cut verification (also a negative control before the cut).
-//   RPC_URL=https://sepolia.base.org FACETS=stage1-facets.json npx hardhat --config hardhat.stage1.config.ts run scripts/stage1/postcheck.ts
 import { JsonRpcProvider } from 'ethers';
-import { readFileSync } from 'fs';
 
-import { runPostcheck } from './cut-lib';
+import { assertChain, diamondAddress, loadFacets, runPostcheck } from './cut-lib';
 
-async function main() {
-  const provider = new JsonRpcProvider(process.env.RPC_URL ?? 'https://sepolia.base.org');
-  const D = process.env.DIAMOND ?? '0xA328196f2438DADA5ab729E39388D86896c27c85';
-  const f = JSON.parse(readFileSync(process.env.FACETS ?? 'stage1-facets.json', 'utf8'));
-  const ok = await runPostcheck(provider, D, f);
-  if (!ok) process.exitCode = 5;
+async function main(): Promise<void> {
+  // Use the configured RPC URL or fall back to the default public Sepolia endpoint
+  const rpcUrl = process.env.RPC_URL ?? 'https://sepolia.base.org';
+  const provider = new JsonRpcProvider(rpcUrl);
+
+  // Path to the facets file; default matches the build output location
+  const facetsPath = process.env.FACETS ?? 'stage1-facets.json';
+  // loadFacets validates the file's structure, address checksums, and chain ID
+  const facets = loadFacets(facetsPath);
+
+  // Confirm the provider points to Base Sepolia before any further checks
+  await assertChain(provider);
+
+  // Diamond address is loaded from the local deployment config, not overridable
+  const diamond = diamondAddress();
+
+  // Execute the post-check logic to verify on-chain state matches expectations
+  const ok = await runPostcheck(provider, diamond, facets);
+
+  if (!ok) {
+    // Post-check indicates a mismatch; exit code 5 signals scripted failure
+    process.exitCode = 5;
+  }
 }
-main().catch((e) => {
+
+main().catch((e: unknown) => {
+  // Catch block for any exceptions thrown during the check
   console.error(e);
   process.exitCode = 1;
 });

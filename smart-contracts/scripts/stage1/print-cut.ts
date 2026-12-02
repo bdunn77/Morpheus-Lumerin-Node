@@ -1,58 +1,90 @@
-// Read-only. Usage:
-//  FACETS=stage1-facets.json npx hardhat --config hardhat.stage1.config.ts run scripts/stage1/print-cut.ts
-//  (or set SESSION_ROUTER, PROVIDER_PAYOUTS, DELEGATE_STAKING, DELEGATE_STAKING_FUNDING instead of FACETS)
-//  Optional: RPC_URL (default https://sepolia.base.org), DIAMOND (default Base Sepolia diamond), OUT (default stage1-cut.json)
 import { JsonRpcProvider } from 'ethers';
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import * as fs from 'fs';
 
-import { buildCut, preflight, reqAddr } from './cut-lib';
+import {
+  SEPOLIA_CHAIN_ID,
+  assertChain,
+  buildCut,
+  diamondAddress,
+  loadFacets,
+  preflight,
+  verifyBytecode,
+} from './cut-lib';
 
 async function main() {
-  const provider = new JsonRpcProvider(process.env.RPC_URL ?? 'https://sepolia.base.org');
-  const net = await provider.getNetwork();
-  const diamond = reqAddr('DIAMOND', process.env.DIAMOND ?? '0xA328196f2438DADA5ab729E39388D86896c27c85');
-  if (net.chainId !== 84532n && process.env.ALLOW_OTHER_CHAIN !== '1')
-    throw new Error(`chainId ${net.chainId} is not 84532 (Base Sepolia)`);
-  const file =
-    process.env.FACETS && existsSync(process.env.FACETS)
-      ? JSON.parse(readFileSync(process.env.FACETS, 'utf8'))
-      : undefined;
-  const facets = {
-    sessionRouter: reqAddr('SESSION_ROUTER', file?.sessionRouter ?? process.env.SESSION_ROUTER),
-    providerPayouts: reqAddr('PROVIDER_PAYOUTS', file?.providerPayouts ?? process.env.PROVIDER_PAYOUTS),
-    delegateStaking: reqAddr('DELEGATE_STAKING', file?.delegateStaking ?? process.env.DELEGATE_STAKING),
-    delegateStakingFunding: reqAddr(
-      'DELEGATE_STAKING_FUNDING',
-      file?.delegateStakingFunding ?? process.env.DELEGATE_STAKING_FUNDING,
-    ),
-  };
-  for (const [k, v] of Object.entries(facets))
-    if ((await provider.getCode(v)) === '0x') throw new Error(`${k} ${v} has no code on chain ${net.chainId}`);
-  const cut = await buildCut(facets);
+  const rpcUrl = process.env.RPC_URL ?? 'https://sepolia.base.org';
+  const facetsPath = process.env.FACETS ?? 'stage1-facets.json';
+  const outPath = process.env.OUT ?? 'stage1-cut.json';
+
+  const provider = new JsonRpcProvider(rpcUrl);
+
+  // must be Base Sepolia
+  await assertChain(provider);
+
+  // load and validate facets file
+  const facetsFile = loadFacets(facetsPath);
+
+  // diamond from deploy config
+  const diamond = diamondAddress();
+
+  // before building the cut, verify on-chain bytecode matches local artifacts
+  const verification = await verifyBytecode(provider, facetsFile);
+  const mismatches = verification.filter((v) => !v.ok);
+  if (mismatches.length > 0) {
+    console.error('Bytecode verification failed for:');
+    for (const m of mismatches) {
+      console.error(`  ${m.name} at ${m.address}`);
+    }
+    process.exitCode = 3;
+    return;
+  }
+
+  // build the cut (checks selector counts, duplicates, init selector)
+  const cut = await buildCut({
+    sessionRouter: facetsFile.sessionRouter,
+    providerPayouts: facetsFile.providerPayouts,
+    delegateStaking: facetsFile.delegateStaking,
+    delegateStakingFunding: facetsFile.delegateStakingFunding,
+  });
+
+  // preflight: simulate diamondCut call via diamond's facetAddress
   const pf = await preflight(provider, diamond, cut.cuts);
-  const block = await provider.getBlockNumber();
-  console.log(`chainId=${net.chainId} block=${block} diamond=${diamond}`);
-  console.log(
-    `owner=${pf.owner} (${pf.ownerIsEOA ? 'EOA' : 'CONTRACT/Safe'})  legacyFacet=${pf.legacyFacet} (${pf.legacySelectorCount} selectors)`,
-  );
-  for (const c of cut.cuts)
-    console.log(
-      `  ${['Add', 'Replace', 'Remove'][c.action]} @ ${c.facetAddress}  ${c.items.length} selectors  [${c.label}]`,
-    );
-  console.log(`init=${cut.initFacet} initData=${cut.initData}`);
-  if (pf.problems.length) {
-    console.log('PREFLIGHT FAILED:');
-    pf.problems.forEach((p) => console.log('  - ' + p));
+  if (pf.problems.length > 0) {
+    console.error('PREFLIGHT FAILED:');
+    for (const p of pf.problems) {
+      console.error(`  - ${p}`);
+    }
     process.exitCode = 2;
     return;
   }
+
+  const block = await provider.getBlockNumber();
+
+  // human summary (lines the runbook tells the operator to check)
+  console.log(`chainId=${SEPOLIA_CHAIN_ID} block=${block} diamond=${diamond}`);
+  console.log(
+    `owner=${pf.owner} (${pf.ownerIsEOA ? 'EOA' : 'CONTRACT/Safe'})  legacyFacet=${pf.legacyFacet} (${pf.legacySelectorCount} selectors)`,
+  );
+  const actionNames = ['Add', 'Replace', 'Remove'];
+  for (const c of cut.cuts) {
+    console.log(`  ${actionNames[c.action]} @ ${c.facetAddress}  ${c.items.length} selectors  [${c.label}]`);
+  }
+  console.log(`init=${cut.initFacet} initData=${cut.initData}`);
   console.log('PREFLIGHT OK');
+
+  // output JSON
   const out = {
-    chainId: Number(net.chainId),
+    chainId: facetsFile.chainId,
     diamond,
     owner: pf.owner,
     preflightBlock: block,
-    facets,
+    facets: {
+      sessionRouter: facetsFile.sessionRouter,
+      providerPayouts: facetsFile.providerPayouts,
+      delegateStaking: facetsFile.delegateStaking,
+      delegateStakingFunding: facetsFile.delegateStakingFunding,
+      LinearDistributionIntervalDecrease: facetsFile.LinearDistributionIntervalDecrease,
+    },
     legacyFacet: pf.legacyFacet,
     cut: cut.cuts.map((c) => ({
       label: c.label,
@@ -62,11 +94,23 @@ async function main() {
     })),
     initFacet: cut.initFacet,
     initData: cut.initData,
-    tx: { to: diamond, value: '0', data: cut.calldata },
+    tx: {
+      to: diamond,
+      value: '0',
+      data: cut.calldata,
+    },
   };
-  writeFileSync(process.env.OUT ?? 'stage1-cut.json', JSON.stringify(out, null, 2));
-  console.log(`wrote ${process.env.OUT ?? 'stage1-cut.json'}  calldata bytes=${(cut.calldata.length - 2) / 2}`);
+
+  fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
+  console.log(`wrote ${outPath}  calldata bytes=${(cut.calldata.length - 2) / 2}`);
+
+  // final reminder
+  console.log('');
+  console.log('IMPORTANT: This cut is forward-only and cannot be reversed.');
+  console.log('The diamond upgrade is irreversible. Review the cut carefully');
+  console.log('before sending it by the diamond owner.');
 }
+
 main().catch((e) => {
   console.error(e);
   process.exitCode = 1;

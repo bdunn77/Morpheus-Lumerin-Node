@@ -1,46 +1,148 @@
-// Deploys the 4 Stage 1 facets + LinearDistributionIntervalDecrease library. Permissionless (any funded EOA).
-// Touches NO diamond state. Usage:
-//   PRIVATE_KEY=<deployer key from YOUR shell> npx hardhat --config hardhat.stage1.config.ts run scripts/stage1/deploy-facets.ts --network base_sepolia
-import { writeFileSync } from 'fs';
-import hre from 'hardhat';
+import { ethers } from 'hardhat';
+import { statSync, writeFileSync } from 'node:fs';
 
-async function main() {
-  const { ethers } = hre;
-  const net = await ethers.provider.getNetwork();
-  if (net.chainId !== 84532n) throw new Error(`chainId ${net.chainId} != 84532`);
-  const [signer] = await ethers.getSigners();
-  if (!signer) throw new Error('no signer: set PRIVATE_KEY in your shell');
-  console.log(
-    'deployer',
-    signer.address,
-    'balance',
-    ethers.formatEther(await ethers.provider.getBalance(signer.address)),
-    'ETH',
-  );
-  const dep = async (name: string, libs?: Record<string, string>) => {
-    const f = await ethers.getContractFactory(name, libs ? { libraries: libs } : {});
-    const c = await f.deploy();
-    await c.waitForDeployment();
-    const a = await c.getAddress();
-    const code = await ethers.provider.getCode(a);
-    console.log(name.padEnd(28), a, 'runtime bytes', (code.length - 2) / 2);
-    return a;
+import { assertChain, verifyBytecode } from './cut-lib';
+
+async function main(): Promise<void> {
+  const provider = ethers.provider;
+
+  // Fail if chain ID is not Base Sepolia (84532)
+  await assertChain(provider);
+
+  // Signer from PRIVATE_KEY (shell only, never a file)
+  const signers = await ethers.getSigners();
+  if (!signers || signers.length === 0) {
+    console.error('No signer available – make sure PRIVATE_KEY is set in your shell (never in a file).');
+    process.exit(1);
+    return;
+  }
+
+  const deployer = signers[0];
+  const deployerAddress = deployer.address;
+  const balanceWei = await provider.getBalance(deployerAddress);
+  const balanceEth = ethers.formatEther(balanceWei);
+
+  // Refuse unless CONFIRM_DEPLOY=1; print what would be done
+  if (process.env.CONFIRM_DEPLOY !== '1') {
+    console.log('This script will deploy:');
+    console.log('  LinearDistributionIntervalDecrease (library)');
+    console.log('  SessionRouter, ProviderPayouts, DelegateStaking (linked to library)');
+    console.log('  DelegateStakingFunding (no link)');
+    console.log(`Deployer: ${deployerAddress}`);
+    console.log(`Balance:  ${balanceEth} ETH`);
+    console.log('Set CONFIRM_DEPLOY=1 to proceed');
+    process.exit(1);
+    return;
+  }
+
+  // Output file path (default: stage1-facets.json)
+  const outputPath = process.env.OUT ?? 'stage1-facets.json';
+
+  // Fail closed if output exists and OVERWRITE is not set
+  let fileExists = false;
+  try {
+    statSync(outputPath);
+    fileExists = true;
+  } catch {
+    // file does not exist – ok
+  }
+  if (fileExists && process.env.OVERWRITE !== '1') {
+    console.error(`Output file ${outputPath} already exists. Set OVERWRITE=1 to overwrite.`);
+    process.exit(1);
+    return;
+  }
+
+  // Minimum balance check (0.01 ETH)
+  const minBalance = ethers.parseEther('0.01');
+  if (balanceWei < minBalance) {
+    console.error(`Deployer balance ${balanceEth} ETH is below required 0.01 ETH.`);
+    process.exit(1);
+    return;
+  }
+
+  // -----------------------------------------------------------------
+  // Helper: deploy a contract, check runtime bytecode length <= 24576
+  async function deployOne(name: string, libs?: Record<string, string>): Promise<{ address: string }> {
+    const factory = await ethers.getContractFactory(name, libs ? { libraries: libs } : {});
+    const contract = await factory.deploy();
+    await contract.waitForDeployment();
+    const address = await contract.getAddress();
+
+    const code = await provider.getCode(address);
+    const codeHex = code as string;
+    const byteLen = (codeHex.length - 2) / 2; // bytes after 0x
+
+    if (byteLen > 24576) {
+      throw new Error(`${name} runtime bytecode length ${byteLen} exceeds EIP-170 limit 24576`);
+    }
+    console.log(`${name.padEnd(28)} ${address}  runtime bytes: ${byteLen}`);
+    return { address };
+  }
+
+  // -----------------------------------------------------------------
+  // Sequential deployment, writing partial output after each step
+  const output: Record<string, string | number | boolean> = {
+    chainId: 84532,
+    deployer: deployerAddress,
+    partial: true,
+    LinearDistributionIntervalDecrease: '',
+    sessionRouter: '',
+    providerPayouts: '',
+    delegateStaking: '',
+    delegateStakingFunding: '',
   };
-  const ldid = await dep('LinearDistributionIntervalDecrease');
-  const libs = { LinearDistributionIntervalDecrease: ldid };
-  const out = {
-    chainId: Number(net.chainId),
-    deployer: signer.address,
-    LinearDistributionIntervalDecrease: ldid,
-    sessionRouter: await dep('SessionRouter', libs),
-    providerPayouts: await dep('ProviderPayouts', libs),
-    delegateStaking: await dep('DelegateStaking', libs),
-    delegateStakingFunding: await dep('DelegateStakingFunding'),
+
+  const writeOutput = (): void => {
+    writeFileSync(outputPath, JSON.stringify(output, null, 2) + '\n');
   };
-  writeFileSync(process.env.OUT ?? 'stage1-facets.json', JSON.stringify(out, null, 2));
-  console.log('wrote', process.env.OUT ?? 'stage1-facets.json');
+
+  // 1. Library (no link)
+  const ldid = await deployOne('LinearDistributionIntervalDecrease');
+  output.LinearDistributionIntervalDecrease = ldid.address;
+  writeOutput();
+
+  const libs = { LinearDistributionIntervalDecrease: ldid.address };
+
+  // 2. SessionRouter (linked)
+  const sr = await deployOne('SessionRouter', libs);
+  output.sessionRouter = sr.address;
+  writeOutput();
+
+  // 3. ProviderPayouts (linked)
+  const pp = await deployOne('ProviderPayouts', libs);
+  output.providerPayouts = pp.address;
+  writeOutput();
+
+  // 4. DelegateStaking (linked)
+  const ds = await deployOne('DelegateStaking', libs);
+  output.delegateStaking = ds.address;
+  writeOutput();
+
+  // 5. DelegateStakingFunding (no link)
+  const dsf = await deployOne('DelegateStakingFunding');
+  output.delegateStakingFunding = dsf.address;
+  delete output.partial; // all addresses present, drop partial flag
+  writeOutput();
+
+  // -----------------------------------------------------------------
+  // Verify all deployed facets against local artifacts
+  console.log('Verifying deployed bytecode against local artifacts...');
+  const results = await verifyBytecode(provider, output as any);
+  let mismatch = false;
+  for (const r of results) {
+    const status = r.ok ? 'OK' : 'MISMATCH';
+    console.log(`  ${r.name.padEnd(28)} ${r.address} ${status}`);
+    if (!r.ok) mismatch = true;
+  }
+  if (mismatch) {
+    console.error('Bytecode mismatch(es) detected. Exiting with code 3.');
+    process.exit(3);
+  } else {
+    console.log('All facets verified successfully.');
+  }
 }
+
 main().catch((e) => {
   console.error(e);
-  process.exitCode = 1;
+  process.exit(1);
 });
